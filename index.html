@@ -64,6 +64,16 @@
     .links a:hover { text-decoration:underline; }
     .stats { display:flex; justify-content:space-between; font-size:11px; color:#5d7a88; padding:9px 1px 0; }
     .stats strong { color:#143c51; }
+    .veg-head { display:flex; justify-content:space-between; align-items:baseline; margin:14px 0 6px; }
+    .veg-head label { color:#607886; font-weight:650; font-size:11px; }
+    .veg-head strong { font-size:13px; color:#1f7a4d; font-variant-numeric:tabular-nums; }
+    input[type=range] { width:100%; accent-color:#1f7a4d; cursor:pointer; }
+    input[type=range]:disabled { opacity:.45; cursor:not-allowed; }
+    .metric.small strong { font-size:15px; }
+    .veg-swatch { background-color:#f1f4f2; background-image:radial-gradient(#147d46 1.3px, transparent 1.6px); }
+    .toggle { display:flex; align-items:center; gap:8px; font-size:11px; color:#2f5567; font-weight:650; margin:0 0 11px; cursor:pointer; }
+    .toggle input { accent-color:#1f7a4d; }
+    .note.warn { color:#9a6a12; }
     @media (max-width:850px) { .workspace { flex-direction:column; } .map-wrap { height:50vh; min-height:300px; flex:none; } .sidebar { width:100%; flex:1; min-height:220px; border-left:0; border-top:1px solid #cfdee3; } .app { height:auto; min-height:100dvh; } .side-scroll { overflow:visible; } .header { padding:0 13px; } .brand strong { font-size:12px; } .brand small { font-size:10px; } .header-chip { font-size:9px; padding:8px; } }
   </style>
 </head>
@@ -89,7 +99,7 @@
     <aside class="sidebar">
       <div class="side-scroll">
         <h1>Simulacija urbanih toplinskih otoka</h1>
-        <p class="lead">Promijeni klasu korištenja zemljišta i odmah usporedi početnu i simuliranu površinsku temperaturu te vrijednost urbanog toplinskog otoka pojedinog poligona.</p>
+        <p class="lead">Promijeni klasu korištenja zemljišta ili udio vegetacije i odmah usporedi početnu i simuliranu površinsku temperaturu te vrijednost urbanog toplinskog otoka pojedinog poligona.</p>
         <div id="status" class="status" role="status" aria-live="polite"><span class="dot"></span><span id="statusText">Učitavanje 3D scene</span></div>
         <section class="card">
           <h2>01 · Odabrana površina</h2>
@@ -112,14 +122,35 @@
           <div class="actions"><button id="resetOne" type="button" disabled>↺ Poništi poligon</button><button id="resetAll" type="button" disabled>↺ Poništi sve</button></div>
         </section>
         <section class="card">
-          <h2>03 · Promjena temperature</h2>
+          <h2>03 · Udio srednje i visoke vegetacije</h2>
+          <div class="two-col">
+            <div class="metric"><label>Izvorni udio vegetacije</label><strong id="vegOrig">—</strong></div>
+            <div class="metric"><label>Simulirani udio vegetacije</label><strong id="vegNew">—</strong></div>
+          </div>
+          <div class="veg-head"><label for="vegSlider">Novi udio vegetacije</label><strong id="vegSliderVal">—</strong></div>
+          <input id="vegSlider" type="range" min="0" max="100" step="1" value="0" disabled>
+          <p class="code-desc" id="vegDesc">Prvo odaberi poligon.</p>
+        </section>
+        <section class="card">
+          <h2>04 · Promjena temperature</h2>
           <div class="two-col">
             <div class="metric"><label>Simulirana površinska temperatura</label><strong id="newLst">—</strong></div>
             <div class="metric"><label>Simulirani urbani toplinski otok</label><strong id="newUhi">—</strong></div>
           </div>
-          <div id="deltaMetric" class="metric delta" style="margin-top:9px"><label>Promjena površinskih temperatura i urbanih toplinskih otoka</label><strong id="delta">—</strong></div>
-          <p class="note">Procjena: Površinska temperatura poligona + razlika površinskih temperatura nove i postojeće klase. Referentna temperatura urbanih toplinskih otoka ostaje nepromijenjena.</p>
+          <div class="two-col" style="margin-top:9px">
+            <div class="metric small"><label>Učinak promjene klase</label><strong id="deltaClass">—</strong></div>
+            <div class="metric small"><label>Učinak promjene vegetacije</label><strong id="deltaVeg">—</strong></div>
+          </div>
+          <div id="deltaMetric" class="metric delta" style="margin-top:9px"><label>Ukupna promjena površinske temperature i urbanog toplinskog otoka</label><strong id="delta">—</strong></div>
+          <p class="note">Procjena: T<sub>sim</sub> = T<sub>izvorna</sub> + (b<sub>nova klasa</sub> − b<sub>stara klasa</sub>) + β · (udio<sub>novi</sub> − udio<sub>izvorni</sub>). Simulirana temperatura ne pada ispod prosjeka šuma. Referentna temperatura urbanih toplinskih otoka ostaje nepromijenjena.</p>
+          <p class="note warn" id="modelNote" hidden></p>
           <div class="stats"><span>Aktivne prenamjene</span><strong id="changedCount">0 poligona</strong></div>
+        </section>
+        <section class="card">
+          <div class="compare-head"><h2 style="margin:0">Legenda · vegetacija</h2><span class="pill">%</span></div>
+          <label class="toggle"><input id="vegToggle" type="checkbox" checked> Prikaži vegetaciju točkicama</label>
+          <div id="vegLegend" class="legend"></div>
+          <p class="note" id="dotInfo">Gušće točkice označavaju veći udio srednje i visoke vegetacije u poligonu. Točkice su simbolične i ne prikazuju stvarne položaje stabala.</p>
         </section>
         <section class="card">
           <div class="compare-head"><h2 style="margin:0">Legenda · 9 razreda urbanih toplinskih otoka</h2><span class="pill">°C</span></div>
@@ -252,6 +283,33 @@
     "lst": 29.5037912
   }
 ];
+  // ============================================================
+  // MODEL VEGETACIJE (varijanta 2: jedan linearni koeficijent)
+  // Vrijednosti dolaze iz skripte vege_lst_model.py (datoteka vege_model_koeficijenti.json):
+  //   beta   -> "beta_vege"
+  //   bKlasa -> "b_klasa" (cijeli objekt, npr. {"11100": 38.9, "12100": 39.4, ...})
+  // Dok je bKlasa null, učinak klase računa se iz prosjeka klasa (CLASSES.lst).
+  // ============================================================
+  const VEGE_MODEL = {
+    beta: -0.04,        // PRIVREMENO: °C po postotnom bodu VEGE_UDIO; zamijeni s beta_vege
+    bKlasa: null,       // PRIVREMENO: zalijepi b_klasa iz JSON-a
+    privremeno: true    // postavi na false kad upišeš prave koeficijente
+  };
+  const VEG_FIELD = 'VEGE_UDIO';
+  // Razredi vegetacije: p = udio ćelija mreže koje dobiju točkicu (gustoća točkica).
+  const VEG_CLASSES = [
+    {max:5,        p:0.04, label:'0–5 % · gotovo bez vegetacije'},
+    {max:15,       p:0.12, label:'5–15 % · vrlo mali udio'},
+    {max:30,       p:0.25, label:'15–30 % · umjeren udio'},
+    {max:50,       p:0.42, label:'30–50 % · veliki udio'},
+    {max:Infinity, p:0.65, label:'> 50 % · vrlo veliki udio'}
+  ];
+  const DOT_MAX_SCALE = 40000;   // točkice se crtaju tek kad je mjerilo krupnije od 1:40.000
+  const DOT_MAX_CELLS = 40000;   // najveći broj ćelija mreže u pogledu
+  const DOT_MAX_POLYS = 6000;
+  const DOT_SPACINGS = [8,12,16,24,32,48,64,96,128,192,256];
+  const DOT_SYMBOL = {type:'simple-marker',style:'circle',size:4,color:[20,125,70,0.95],outline:{color:[230,245,235,0.9],width:0.6}};
+
   // Javni izvor za cijeli Grad Zagreb (izravno s AGOL-a). Samo čitanje.
   const SOURCE_URL = 'https://services1.arcgis.com/srGsjgmVH7sYUOi4/arcgis/rest/services/Urban_atlas_2021_UHI/FeatureServer/0';
   const CLASS_LOOKUP = new Map(CLASSES.map(c => [c.code, c]));
@@ -271,6 +329,10 @@
   // U memoriji držimo samo poligone koje je korisnik kliknuo, ne 12.000+ geometrija.
   const records = new Map();
   const simulated = new Map();
+  const simulatedVeg = new Map();
+  let dotLayer = null;
+  const dotsById = new Map();
+  let dotSpacing = null, dotExtent = null, dotSeq = 0, dotTimer = null;
   let activeId = null;
   let overlayLayer = null;
   let cityLayer = null;
@@ -284,14 +346,33 @@
   const validClass = code => CLASS_LOOKUP.has(classCode(code));
   const rangeIndex = uhi => RANGES.findIndex(r => uhi <= r.max);
   const rangeFor = uhi => RANGES[Math.max(0,rangeIndex(uhi))];
-  const getDelta = (row,newCode) => {
-    const old = CLASS_LOOKUP.get(row.code);
-    const next = CLASS_LOOKUP.get(newCode);
+  const MIN_LST = Math.min(...CLASSES.filter(c=>c.code==='31000').map(c=>c.lst));
+  const vegValue = x => { const v=num(x); return Number.isFinite(v)?Math.min(100,Math.max(0,v)):0; };
+  const vegClass = v => VEG_CLASSES.find(c=>v<c.max) || VEG_CLASSES[VEG_CLASSES.length-1];
+  const fmtPct = v => Number.isFinite(v) ? v.toLocaleString('hr-HR',{maximumFractionDigits:1})+' %' : 'N/A';
+  const currentCode = row => simulated.get(row.id) || row.code;
+  const currentVeg = row => simulatedVeg.has(row.id) ? simulatedVeg.get(row.id) : row.veg;
+  const isChanged = row => simulated.has(row.id) || simulatedVeg.has(row.id);
+  // Učinak klase: razlika koeficijenata klasa (b iz modela ako postoje, inače prosjek LST-a klase).
+  const classPart = row => {
+    const nc=currentCode(row);
+    if(nc===row.code) return 0;
+    const b=VEGE_MODEL.bKlasa;
+    if(b && Number.isFinite(b[nc]) && Number.isFinite(b[row.code])) return b[nc]-b[row.code];
+    const old=CLASS_LOOKUP.get(row.code), next=CLASS_LOOKUP.get(nc);
     return old && next ? next.lst-old.lst : NaN;
   };
-  const currentCode = row => simulated.get(row.id) || row.code;
-  const currentUhi = row => row.uhi+getDelta(row,currentCode(row));
-  const currentLst = row => row.lst+getDelta(row,currentCode(row));
+  // Učinak vegetacije: beta * promjena udjela (postotni bodovi).
+  const vegPart = row => VEGE_MODEL.beta*(currentVeg(row)-row.veg);
+  // Ukupna promjena, uz donju granicu: simulirana LST ne pada ispod prosjeka šuma.
+  const getDelta = row => {
+    const raw=classPart(row)+vegPart(row);
+    if(!Number.isFinite(raw)) return NaN;
+    const floor=Math.min(row.lst,MIN_LST);
+    return Math.max(row.lst+raw,floor)-row.lst;
+  };
+  const currentUhi = row => row.uhi+getDelta(row);
+  const currentLst = row => row.lst+getDelta(row);
 
   function showStatus(message,kind='loading') {
     $('status').className='status'+(kind==='ready'?' ready':kind==='error'?' error':'');
@@ -305,7 +386,7 @@
     return {type:'simple-fill',color:hexToRgba(color,0.99),outline:{color:selected?[13,35,49,1]:[255,255,255,0.9],width:selected?2.3:0.8}};
   }
   function refreshOverlay(row) {
-    const shouldDraw=simulated.has(row.id)||row.id===activeId;
+    const shouldDraw=isChanged(row)||row.id===activeId;
     if(!shouldDraw) {
       if(row.graphic) { overlayLayer.remove(row.graphic); row.graphic=null; }
       return;
@@ -320,18 +401,116 @@
   // Graphics are constructed after ArcGIS modules load; avoids a separate query for all features.
   let GraphicForOverlay;
 
+  // ---------- Točkice vegetacije ----------
+  // Determinističan hash: ista ćelija uvijek dobiva isti broj, pa točkice ne "skaču"
+  // pri pomicanju karte, a pri povećanju udjela samo se dodaju nove.
+  function hash(a,b) {
+    let h=(Math.imul(a|0,374761393)+Math.imul(b|0,668265263))|0;
+    h=Math.imul(h^(h>>>13),1274126177);
+    h^=h>>>16;
+    return (h>>>0)/4294967296;
+  }
+  function inPolygon(rings,x,y) {
+    let inside=false;
+    for(const ring of rings){
+      for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+        const xi=ring[i][0],yi=ring[i][1],xj=ring[j][0],yj=ring[j][1];
+        if(((yi>y)!==(yj>y)) && (x<(xj-xi)*(y-yi)/(yj-yi)+xi)) inside=!inside;
+      }
+    }
+    return inside;
+  }
+  function makeDots(geom,veg,s,ext) {
+    if(!geom?.rings||!ext) return [];
+    const p=vegClass(veg).p;
+    const e=geom.extent;
+    const xmin=Math.max(e.xmin,ext.xmin), xmax=Math.min(e.xmax,ext.xmax);
+    const ymin=Math.max(e.ymin,ext.ymin), ymax=Math.min(e.ymax,ext.ymax);
+    if(xmin>=xmax||ymin>=ymax) return [];
+    const sr=geom.spatialReference, out=[];
+    for(let ix=Math.floor(xmin/s); ix*s<=xmax; ix++){
+      for(let iy=Math.floor(ymin/s); iy*s<=ymax; iy++){
+        if(hash(ix,iy)>=p) continue;
+        const x=(ix+0.15+0.7*hash(ix+911,iy))*s, y=(iy+0.15+0.7*hash(ix,iy+577))*s;
+        if(x<xmin||x>xmax||y<ymin||y>ymax||!inPolygon(geom.rings,x,y)) continue;
+        out.push(new GraphicForOverlay({geometry:{type:'point',x,y,spatialReference:sr},symbol:DOT_SYMBOL}));
+      }
+    }
+    return out;
+  }
+  function clearDots() { dotLayer?.removeAll(); dotsById.clear(); dotSpacing=null; dotExtent=null; }
+  function dotInfo(text) { $('dotInfo').textContent=text; }
+  const DOT_INFO_DEFAULT='Gušće točkice označavaju veći udio srednje i visoke vegetacije u poligonu. Točkice su simbolične i ne prikazuju stvarne položaje stabala.';
+  function scheduleDots() { clearTimeout(dotTimer); dotTimer=setTimeout(refreshDots,250); }
+  async function refreshDots() {
+    if(!dotLayer||!cityLayer) return;
+    const seq=++dotSeq;
+    const view=scene.view;
+    if(!$('vegToggle').checked){ clearDots(); dotInfo('Prikaz vegetacije je isključen.'); return; }
+    const ext=view.extent;
+    if(!ext||view.scale>DOT_MAX_SCALE){ clearDots(); dotInfo('Približi kartu (mjerilo krupnije od 1:40.000) za prikaz vegetacije točkicama.'); return; }
+    const area=ext.width*ext.height;
+    const spacing=DOT_SPACINGS.find(s=>area/(s*s)<=DOT_MAX_CELLS) ?? DOT_SPACINGS[DOT_SPACINGS.length-1];
+    try {
+      const feats=[]; let start=0;
+      while(true){
+        const q=cityLayer.createQuery();
+        q.geometry=ext; q.spatialRelationship='intersects'; q.where='1=1';
+        q.outFields=[objectIdField,VEG_FIELD]; q.returnGeometry=true;
+        q.outSpatialReference=view.spatialReference; q.maxAllowableOffset=spacing/3;
+        q.start=start; q.num=2000;
+        const r=await cityLayer.queryFeatures(q);
+        if(seq!==dotSeq) return;
+        feats.push(...r.features);
+        if(!r.exceededTransferLimit||!r.features.length||feats.length>=DOT_MAX_POLYS) break;
+        start+=r.features.length;
+      }
+      dotLayer.removeAll(); dotsById.clear();
+      dotSpacing=spacing; dotExtent=ext;
+      const all=[];
+      for(const f of feats){
+        const id=String(f.attributes[objectIdField]);
+        const row=records.get(id);
+        const geom=row?.geometry||f.geometry;
+        const graphics=makeDots(geom,row?currentVeg(row):vegValue(f.attributes[VEG_FIELD]),spacing,ext);
+        dotsById.set(id,{graphics});
+        all.push(...graphics);
+      }
+      dotLayer.addMany(all);
+      dotInfo(DOT_INFO_DEFAULT);
+    } catch(error) {
+      console.error('Točkice vegetacije:',error);
+      if(seq===dotSeq) dotInfo('Vegetaciju nije moguće prikazati: '+(error?.message||error));
+    }
+  }
+  // Ponovno crta točkice samo za jedan poligon (npr. pri pomicanju klizača).
+  function updateDotsFor(row) {
+    if(!dotLayer||!dotSpacing||!row) return;
+    const entry=dotsById.get(row.id) || {graphics:[]};
+    if(entry.graphics.length) dotLayer.removeMany(entry.graphics);
+    entry.graphics=makeDots(row.geometry,currentVeg(row),dotSpacing,dotExtent);
+    dotsById.set(row.id,entry);
+    dotLayer.addMany(entry.graphics);
+  }
+
   function renderPanel() {
     const row=records.get(activeId);
     $('empty').hidden=!!row;
     $('selection').hidden=!row;
     $('targetClass').disabled=!row||!row.canSimulate;
-    $('resetOne').disabled=!row||!simulated.has(row.id);
-    $('resetAll').disabled=simulated.size===0;
-    $('changedCount').textContent=simulated.size+' '+(simulated.size===1?'poligon':'poligona');
+    $('resetOne').disabled=!row||!isChanged(row);
+    const changed=new Set([...simulated.keys(),...simulatedVeg.keys()]).size;
+    $('resetAll').disabled=changed===0;
+    $('changedCount').textContent=changed+' '+(changed===1?'poligon':'poligona');
+    $('vegSlider').disabled=!row||!row.canSimulate;
+    $('modelNote').hidden=!VEGE_MODEL.privremeno;
+    $('modelNote').textContent='Koeficijent vegetacije je privremen (β = '+VEGE_MODEL.beta.toLocaleString('hr-HR')+' °C po postotnom bodu). Zamijenit će se vrijednostima iz statističkog modela.';
     if(!row) {
       $('targetClass').innerHTML='<option>Prvo odaberi poligon</option>';
       $('targetDesc').textContent='Na raspolaganju su 23 klase korištenja zemljišta.';
       $('originalLst').textContent=$('originalUhi').textContent=$('newLst').textContent=$('newUhi').textContent=$('delta').textContent='—';
+      $('vegOrig').textContent=$('vegNew').textContent=$('vegSliderVal').textContent=$('deltaClass').textContent=$('deltaVeg').textContent='—';
+      $('vegDesc').textContent='Prvo odaberi poligon.';
       return;
     }
     $('originalCode').textContent=row.code;
@@ -345,7 +524,16 @@
     $('targetDesc').textContent=row.canSimulate?(CLASS_LOOKUP.get(currentCode(row))?.name || ''):'Nedostaje početna klasa, LST ili UHI za ovaj poligon.';
     $('newLst').textContent=row.canSimulate?fmt(currentLst(row)):'N/A';
     $('newUhi').textContent=row.canSimulate?fmt(currentUhi(row)):'N/A';
-    const delta=row.canSimulate?getDelta(row,currentCode(row)):NaN;
+    const veg=currentVeg(row);
+    $('vegOrig').textContent=fmtPct(row.veg);
+    $('vegNew').textContent=fmtPct(veg);
+    $('vegSliderVal').textContent=fmtPct(veg);
+    $('vegSlider').value=String(Math.round(veg));
+    const vd=veg-row.veg;
+    $('vegDesc').textContent='Razred: '+vegClass(veg).label+(Math.abs(vd)>=0.05?' · promjena '+(vd>0?'+':'')+vd.toLocaleString('hr-HR',{maximumFractionDigits:1})+' p.b.':'');
+    const delta=row.canSimulate?getDelta(row):NaN;
+    $('deltaClass').textContent=row.canSimulate?fmtSigned(classPart(row)):'N/A';
+    $('deltaVeg').textContent=row.canSimulate?fmtSigned(vegPart(row)):'N/A';
     $('delta').textContent=fmtSigned(delta);
     $('deltaMetric').classList.toggle('is-warm',delta>0);
     $('deltaMetric').style.background=!Number.isFinite(delta)||delta===0?'#f4f8fa':'';
@@ -371,13 +559,29 @@
     const lab=document.createElement('span');lab.textContent=r.label;
     el.append(sw,lab);return el;
   }));
+  $('vegLegend').replaceChildren(...VEG_CLASSES.map(c=>{
+    const el=document.createElement('div');el.className='legend-row';
+    const sw=document.createElement('span');sw.className='legend-swatch veg-swatch';
+    const size=Math.round(4/Math.sqrt(c.p));sw.style.backgroundSize=size+'px '+size+'px';
+    const lab=document.createElement('span');lab.textContent=c.label;
+    el.append(sw,lab);return el;
+  }));
+  let vegFrame=null;
+  $('vegSlider').addEventListener('input',e=>{
+    const row=records.get(activeId);if(!row||!row.canSimulate)return;
+    const v=Number(e.target.value);
+    if(Math.abs(v-row.veg)<0.5) simulatedVeg.delete(row.id); else simulatedVeg.set(row.id,v);
+    refreshOverlay(row);renderPanel();
+    cancelAnimationFrame(vegFrame);vegFrame=requestAnimationFrame(()=>updateDotsFor(row));
+  });
+  $('vegToggle').addEventListener('change',()=>refreshDots());
   $('targetClass').addEventListener('change',e=>updateSimulation(e.target.value));
   $('resetOne').addEventListener('click',()=>{
     const row=records.get(activeId);if(!row)return;
-    simulated.delete(row.id);refreshOverlay(row);renderPanel();
+    simulated.delete(row.id);simulatedVeg.delete(row.id);refreshOverlay(row);renderPanel();updateDotsFor(row);
   });
   $('resetAll').addEventListener('click',()=>{
-    simulated.clear();for(const row of records.values())refreshOverlay(row);renderPanel();
+    simulated.clear();simulatedVeg.clear();for(const row of records.values())refreshOverlay(row);renderPanel();refreshDots();
     showStatus('Sve su lokalne simulacije poništene. AGOL podaci nisu mijenjani.','ready');
   });
   $('zoomBtn').addEventListener('click',async()=>{
@@ -392,10 +596,11 @@
   });
 
   try {
-    const [FeatureLayer,GraphicsLayer,Graphic] = await $arcgis.import([
+    const [FeatureLayer,GraphicsLayer,Graphic,reactiveUtils] = await $arcgis.import([
       '@arcgis/core/layers/FeatureLayer.js',
       '@arcgis/core/layers/GraphicsLayer.js',
-      '@arcgis/core/Graphic.js'
+      '@arcgis/core/Graphic.js',
+      '@arcgis/core/core/reactiveUtils.js'
     ]);
     GraphicForOverlay=Graphic;
     await scene.viewOnReady();
@@ -424,7 +629,7 @@ return '09';`;
     cityLayer=new FeatureLayer({
       url:SOURCE_URL,
       title:'Urban Atlas 2021 – UHI cijelog Zagreba',
-      outFields:['OBJECTID','code_2021','KLASA_HRV','MEAN_2021','UHI_2021'],
+      outFields:['OBJECTID','code_2021','KLASA_HRV','MEAN_2021','UHI_2021',VEG_FIELD],
       popupEnabled:false,
       elevationInfo:{mode:'on-the-ground'},
       renderer:{
@@ -451,6 +656,15 @@ return '09';`;
     });
     scene.map.add(overlayLayer);
 
+    // Točkice vegetacije iznad UHI poligona; generiraju se samo za trenutačni pogled.
+    dotLayer=new GraphicsLayer({
+      title:'Vegetacija (točkice)',
+      listMode:'hide',
+      elevationInfo:{mode:'relative-to-ground',offset:2}
+    });
+    scene.map.add(dotLayer);
+    reactiveUtils.when(()=>scene.view.stationary,()=>scheduleDots());
+
     scene.addEventListener('arcgisViewImmediateClick',async event=>{
       const seq=++clickSeq;
       try {
@@ -466,7 +680,7 @@ return '09';`;
         const q=cityLayer.createQuery();
         q.objectIds=[Number(id)];
         q.where='1=1';
-        q.outFields=[objectIdField,'code_2021','KLASA_HRV','MEAN_2021','UHI_2021'];
+        q.outFields=[objectIdField,'code_2021','KLASA_HRV','MEAN_2021','UHI_2021',VEG_FIELD];
         q.returnGeometry=true;
         q.outSpatialReference=scene.spatialReference;
         const response=await cityLayer.queryFeatures(q);
@@ -475,11 +689,11 @@ return '09';`;
         if(!f?.geometry)throw new Error('Geometrija odabranog poligona nije dostupna.');
         const code=classCode(f.attributes.code_2021);
         const lst=num(f.attributes.MEAN_2021),uhi=num(f.attributes.UHI_2021);
-        const row={id,code,lst,uhi,geometry:f.geometry,graphic:null,
+        const row={id,code,lst,uhi,veg:vegValue(f.attributes[VEG_FIELD]),geometry:f.geometry,graphic:null,
           originalName:String(f.attributes.KLASA_HRV||''),
           canSimulate:validClass(code)&&Number.isFinite(lst)&&Number.isFinite(uhi)};
         records.set(id,row);setSelected(id);
-        showStatus(row.canSimulate?'Poligon odabran. Promijeni klasu i usporedi rezultate.':'Poligon nema sve potrebne vrijednosti za simulaciju.','ready');
+        showStatus(row.canSimulate?'Poligon odabran. Promijeni klasu ili udio vegetacije i usporedi rezultate.':'Poligon nema sve potrebne vrijednosti za simulaciju.','ready');
       } catch(error) {
         console.error('Odabir poligona:',error);
         if(seq===clickSeq)showStatus('Poligon nije moguće učitati: '+(error?.message||error),'error');
