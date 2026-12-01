@@ -291,9 +291,18 @@
   // Dok je bKlasa null, učinak klase računa se iz prosjeka klasa (CLASSES.lst).
   // ============================================================
   const VEGE_MODEL = {
-    beta: -0.04,        // PRIVREMENO: °C po postotnom bodu VEGE_UDIO; zamijeni s beta_vege
-    bKlasa: null,       // PRIVREMENO: zalijepi b_klasa iz JSON-a
-    privremeno: true    // postavi na false kad upišeš prave koeficijente
+    // Rezultat modela (01.12.2026.): n = 12.214 poligona, R² = 0,813 (samo klase: 0,780),
+    // beta 95 % interval [-0,0542; -0,0499]. Klasa 24000 izbačena (< 5 poligona) -> za nju se
+    // koristi razlika prosjeka klasa.
+    beta: -0.0520,      // °C po postotnom bodu VEGE_UDIO
+    bKlasa: {
+      "11100": 38.59, "11210": 37.41, "11220": 36.46, "11230": 35.96, "11240": 35.44,
+      "11300": 34.25, "12100": 38.10, "12210": 35.10, "12220": 36.45, "12230": 36.79,
+      "13100": 35.77, "13300": 36.02, "13400": 37.10, "14110": 36.34, "14200": 36.52,
+      "21000": 34.38, "23000": 34.41, "31000": 32.83, "32000": 35.04, "33000": 32.75,
+      "40000": 34.12, "50000": 29.90
+    },
+    privremeno: false
   };
   const VEG_FIELD = 'VEGE_UDIO';
   // Razredi vegetacije: p = udio ćelija mreže koje dobiju točkicu (gustoća točkica).
