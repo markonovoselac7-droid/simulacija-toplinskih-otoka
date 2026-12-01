@@ -118,7 +118,7 @@
           <h2>02 · Nova namjena zemljišta</h2>
           <label class="select-label" for="targetClass">Simulirana klasa Urban Atlasa 2021.</label>
           <select id="targetClass" disabled><option>Prvo odaberi poligon</option></select>
-          <p class="code-desc" id="targetDesc">Na raspolaganju su 23 klase korištenja zemljišta.</p>
+          <p class="code-desc" id="targetDesc">Na raspolaganju 23 klase korištenja zemljišta.</p>
           <div class="actions"><button id="resetOne" type="button" disabled>↺ Poništi poligon</button><button id="resetAll" type="button" disabled>↺ Poništi sve</button></div>
         </section>
         <section class="card">
@@ -148,9 +148,9 @@
         </section>
         <section class="card">
           <div class="compare-head"><h2 style="margin:0">Legenda · vegetacija</h2><span class="pill">%</span></div>
-          <label class="toggle"><input id="vegToggle" type="checkbox" checked> Prikaži vegetaciju točkicama</label>
+          <label class="toggle"><input id="vegToggle" type="checkbox"> Prikaži vegetaciju točkicama</label>
           <div id="vegLegend" class="legend"></div>
-          <p class="note" id="dotInfo">Gušće točkice označavaju veći udio srednje i visoke vegetacije u poligonu. Točkice su simbolične i ne prikazuju stvarne položaje stabala.</p>
+          <p class="note" id="dotInfo">Prikaz vegetacije je isključen. Uključi ga po potrebi (može usporiti kartu).</p>
         </section>
         <section class="card">
           <div class="compare-head"><h2 style="margin:0">Legenda · 9 razreda urbanih toplinskih otoka</h2><span class="pill">°C</span></div>
@@ -446,7 +446,7 @@
     if(!dotLayer||!cityLayer) return;
     const seq=++dotSeq;
     const view=scene.view;
-    if(!$('vegToggle').checked){ clearDots(); dotInfo('Prikaz vegetacije je isključen.'); return; }
+    if(!$('vegToggle').checked){ clearDots(); dotInfo('Prikaz vegetacije je isključen. Uključi ga po potrebi (može usporiti kartu).'); return; }
     const ext=view.extent;
     if(!ext||view.scale>DOT_MAX_SCALE){ clearDots(); dotInfo('Približi kartu (mjerilo krupnije od 1:40.000) za prikaz vegetacije točkicama.'); return; }
     const area=ext.width*ext.height;
