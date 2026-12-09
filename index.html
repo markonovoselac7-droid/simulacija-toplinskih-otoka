@@ -313,11 +313,13 @@
     {max:50,       p:0.42, label:'30–50 % · veliki udio'},
     {max:Infinity, p:0.65, label:'> 50 % · vrlo veliki udio'}
   ];
-  const DOT_MAX_SCALE = 40000;   // točkice se crtaju tek kad je mjerilo krupnije od 1:40.000
-  const DOT_MAX_CELLS = 40000;   // najveći broj ćelija mreže u pogledu
-  const DOT_MAX_POLYS = 6000;
-  const DOT_SPACINGS = [8,12,16,24,32,48,64,96,128,192,256];
-  const DOT_SIZE = 8;   // veličina točkica vegetacije u pikselima (prije 4)
+  // Sloj točkica za cijeli grad: dodan u web scenu, izrađen skriptom generiraj_tocke_vegetacije.py.
+  // Naziv mora biti isti kao u sceni; ako se sloj u sceni preimenuje, promijeni i ovdje.
+  const DOTS_LAYER_TITLE = 'UA2021_VEGE_TOCKE';
+  const DOTS_ID_FIELD = 'ID_POLIGONA';
+  const DOT_MAX_SCALE = 40000;   // točkice vidljive tek kad je mjerilo krupnije od 1:40.000
+  const DOT_SPACING = 28;        // razmak mreže u Web Mercatoru (~20 m) - ISTI kao SPACING u skripti
+  const DOT_SIZE = 6;   // veličina točkica vegetacije u pikselima (prije 4)
   const DOT_SYMBOL = {type:'simple-marker',style:'circle',size:DOT_SIZE,color:[20,125,70,0.95],outline:{color:[230,245,235,0.9],width:0.8}};
 
   // Javni izvor za cijeli Grad Zagreb (izravno s AGOL-a). Samo čitanje.
@@ -342,7 +344,7 @@
   const simulatedVeg = new Map();
   let dotLayer = null;
   const dotsById = new Map();
-  let dotSpacing = null, dotExtent = null, dotSeq = 0, dotTimer = null;
+  let dotsLayer = null, dotsLayerView = null;
   let activeId = null;
   let overlayLayer = null;
   let cityLayer = null;
@@ -412,8 +414,10 @@
   let GraphicForOverlay;
 
   // ---------- Točkice vegetacije ----------
-  // Determinističan hash: ista ćelija uvijek dobiva isti broj, pa točkice ne "skaču"
-  // pri pomicanju karte, a pri povećanju udjela samo se dodaju nove.
+  // Točkice za cijeli grad dolaze iz sloja UA2021_VEGE_TOCKE u web sceni (unaprijed izračunate
+  // u ArcGIS Pro). Uživo se crtaju samo poligoni kojima je korisnik promijenio vegetaciju;
+  // njihove unaprijed izračunate točkice skrivaju se filtrom po ID_POLIGONA.
+  // Hash i mreža su isti kao u skripti, pa obje vrste točkica izgledaju jednako.
   function hash(a,b) {
     let h=(Math.imul(a|0,374761393)+Math.imul(b|0,668265263))|0;
     h=Math.imul(h^(h>>>13),1274126177);
@@ -430,77 +434,62 @@
     }
     return inside;
   }
-  function makeDots(geom,veg,s,ext) {
-    if(!geom?.rings||!ext) return [];
+  function makeDots(geom,veg,s) {
+    if(!geom?.rings) return [];
     const p=vegClass(veg).p;
     const e=geom.extent;
-    const xmin=Math.max(e.xmin,ext.xmin), xmax=Math.min(e.xmax,ext.xmax);
-    const ymin=Math.max(e.ymin,ext.ymin), ymax=Math.min(e.ymax,ext.ymax);
-    if(xmin>=xmax||ymin>=ymax) return [];
     const sr=geom.spatialReference, out=[];
-    for(let ix=Math.floor(xmin/s); ix*s<=xmax; ix++){
-      for(let iy=Math.floor(ymin/s); iy*s<=ymax; iy++){
+    for(let ix=Math.floor(e.xmin/s); ix*s<=e.xmax; ix++){
+      for(let iy=Math.floor(e.ymin/s); iy*s<=e.ymax; iy++){
         if(hash(ix,iy)>=p) continue;
         const x=(ix+0.15+0.7*hash(ix+911,iy))*s, y=(iy+0.15+0.7*hash(ix,iy+577))*s;
-        if(x<xmin||x>xmax||y<ymin||y>ymax||!inPolygon(geom.rings,x,y)) continue;
+        if(x<e.xmin||x>e.xmax||y<e.ymin||y>e.ymax||!inPolygon(geom.rings,x,y)) continue;
         out.push(new GraphicForOverlay({geometry:{type:'point',x,y,spatialReference:sr},symbol:DOT_SYMBOL}));
       }
     }
     return out;
   }
-  function clearDots() { dotLayer?.removeAll(); dotsById.clear(); dotSpacing=null; dotExtent=null; }
   function dotInfo(text) { $('dotInfo').textContent=text; }
-  const DOT_INFO_DEFAULT='Gušće točkice označavaju veći udio srednje i visoke vegetacije u poligonu. Točkice su simbolične i ne prikazuju stvarne položaje stabala.';
-  function scheduleDots() { clearTimeout(dotTimer); dotTimer=setTimeout(refreshDots,250); }
-  async function refreshDots() {
-    if(!dotLayer||!cityLayer) return;
-    const seq=++dotSeq;
-    const view=scene.view;
-    if(!$('vegToggle').checked){ clearDots(); dotInfo('Prikaz vegetacije je isključen. Uključi ga po potrebi (može usporiti kartu).'); return; }
-    const ext=view.extent;
-    if(!ext||view.scale>DOT_MAX_SCALE){ clearDots(); dotInfo('Približi kartu (mjerilo krupnije od 1:40.000) za prikaz vegetacije točkicama.'); return; }
-    const area=ext.width*ext.height;
-    const spacing=DOT_SPACINGS.find(s=>area/(s*s)<=DOT_MAX_CELLS) ?? DOT_SPACINGS[DOT_SPACINGS.length-1];
-    try {
-      const feats=[]; let start=0;
-      while(true){
-        const q=cityLayer.createQuery();
-        q.geometry=ext; q.spatialRelationship='intersects'; q.where='1=1';
-        q.outFields=[objectIdField,VEG_FIELD]; q.returnGeometry=true;
-        q.outSpatialReference=view.spatialReference; q.maxAllowableOffset=spacing/3;
-        q.start=start; q.num=2000;
-        const r=await cityLayer.queryFeatures(q);
-        if(seq!==dotSeq) return;
-        feats.push(...r.features);
-        if(!r.exceededTransferLimit||!r.features.length||feats.length>=DOT_MAX_POLYS) break;
-        start+=r.features.length;
-      }
-      dotLayer.removeAll(); dotsById.clear();
-      dotSpacing=spacing; dotExtent=ext;
-      const all=[];
-      for(const f of feats){
-        const id=String(f.attributes[objectIdField]);
-        const row=records.get(id);
-        const geom=row?.geometry||f.geometry;
-        const graphics=makeDots(geom,row?currentVeg(row):vegValue(f.attributes[VEG_FIELD]),spacing,ext);
-        dotsById.set(id,{graphics});
-        all.push(...graphics);
-      }
-      dotLayer.addMany(all);
-      dotInfo(DOT_INFO_DEFAULT);
-    } catch(error) {
-      console.error('Točkice vegetacije:',error);
-      if(seq===dotSeq) dotInfo('Vegetaciju nije moguće prikazati: '+(error?.message||error));
-    }
+  const DOT_INFO_DEFAULT='Gušće točkice označavaju veći udio srednje i visoke vegetacije u poligonu. Vidljive su pri mjerilu krupnijem od 1:40.000. Točkice su simbolične i ne prikazuju stvarne položaje stabala.';
+  const dotsOn = () => $('vegToggle').checked;
+  // Sakrij unaprijed izračunate točkice poligona kojima je vegetacija simulirana.
+  function applyDotsFilter() {
+    if(!dotsLayerView) return;
+    const ids=[...simulatedVeg.keys()].map(id=>records.get(id)?.pid).filter(Number.isFinite);
+    dotsLayerView.filter = ids.length ? {where:`${DOTS_ID_FIELD} NOT IN (${ids.join(',')})`} : null;
   }
-  // Ponovno crta točkice samo za jedan poligon (npr. pri pomicanju klizača).
-  function updateDotsFor(row) {
-    if(!dotLayer||!dotSpacing||!row) return;
-    const entry=dotsById.get(row.id) || {graphics:[]};
-    if(entry.graphics.length) dotLayer.removeMany(entry.graphics);
-    entry.graphics=makeDots(row.geometry,currentVeg(row),dotSpacing,dotExtent);
-    dotsById.set(row.id,entry);
-    dotLayer.addMany(entry.graphics);
+  // Mreža točkica je u Web Mercatoru; ako scena nije u njemu, geometrija se jednom dohvati u EPSG:3857.
+  async function dotGeometry(row) {
+    if(row.geomWM) return row.geomWM;
+    if(scene.view?.spatialReference?.isWebMercator) return row.geomWM=row.geometry;
+    const q=cityLayer.createQuery();
+    q.objectIds=[Number(row.id)]; q.where='1=1'; q.outFields=[objectIdField];
+    q.returnGeometry=true; q.outSpatialReference={wkid:3857};
+    const r=await cityLayer.queryFeatures(q);
+    return row.geomWM=r.features?.[0]?.geometry||null;
+  }
+  async function updateDotsFor(row) {
+    if(!dotLayer||!row) return;
+    applyDotsFilter();
+    if(!simulatedVeg.has(row.id)) {
+      const old=dotsById.get(row.id); if(old?.length) dotLayer.removeMany(old);
+      dotsById.delete(row.id); return;
+    }
+    const geom=await dotGeometry(row);
+    const prev=dotsById.get(row.id); if(prev?.length) dotLayer.removeMany(prev);
+    dotsById.delete(row.id);
+    if(!geom||!simulatedVeg.has(row.id)) return;
+    const graphics=makeDots(geom,currentVeg(row),DOT_SPACING);
+    dotsById.set(row.id,graphics);
+    dotLayer.addMany(graphics);
+  }
+  function clearLiveDots() { dotLayer?.removeAll(); dotsById.clear(); applyDotsFilter(); }
+  function setDotsVisible() {
+    const on=dotsOn();
+    if(dotsLayer) dotsLayer.visible=on;
+    if(dotLayer) dotLayer.visible=on;
+    if(!dotsLayer) dotInfo('Sloj '+DOTS_LAYER_TITLE+' nije pronađen u 3D sceni, pa se prikazuju samo točkice simuliranih poligona.');
+    else dotInfo(on?DOT_INFO_DEFAULT:'Prikaz vegetacije je isključen. Uključi ga po potrebi.');
   }
 
   function renderPanel() {
@@ -584,14 +573,14 @@
     refreshOverlay(row);renderPanel();
     cancelAnimationFrame(vegFrame);vegFrame=requestAnimationFrame(()=>updateDotsFor(row));
   });
-  $('vegToggle').addEventListener('change',()=>refreshDots());
+  $('vegToggle').addEventListener('change',()=>setDotsVisible());
   $('targetClass').addEventListener('change',e=>updateSimulation(e.target.value));
   $('resetOne').addEventListener('click',()=>{
     const row=records.get(activeId);if(!row)return;
     simulated.delete(row.id);simulatedVeg.delete(row.id);refreshOverlay(row);renderPanel();updateDotsFor(row);
   });
   $('resetAll').addEventListener('click',()=>{
-    simulated.clear();simulatedVeg.clear();for(const row of records.values())refreshOverlay(row);renderPanel();refreshDots();
+    simulated.clear();simulatedVeg.clear();for(const row of records.values())refreshOverlay(row);renderPanel();clearLiveDots();
     showStatus('Sve su lokalne simulacije poništene. AGOL podaci nisu mijenjani.','ready');
   });
   $('zoomBtn').addEventListener('click',async()=>{
@@ -639,7 +628,7 @@ return '09';`;
     cityLayer=new FeatureLayer({
       url:SOURCE_URL,
       title:'Urban Atlas 2021 – UHI cijelog Zagreba',
-      outFields:['OBJECTID','code_2021','KLASA_HRV','MEAN_2021','UHI_2021',VEG_FIELD],
+      outFields:['OBJECTID','code_2021','KLASA_HRV','MEAN_2021','UHI_2021',VEG_FIELD,DOTS_ID_FIELD],
       popupEnabled:false,
       elevationInfo:{mode:'on-the-ground'},
       renderer:{
@@ -666,14 +655,26 @@ return '09';`;
     });
     scene.map.add(overlayLayer);
 
-    // Točkice vegetacije iznad UHI poligona; generiraju se samo za trenutačni pogled.
+    // Točkice: gotov sloj iz scene za cijeli grad + privremeni sloj za simulirane poligone.
     dotLayer=new GraphicsLayer({
-      title:'Vegetacija (točkice)',
+      title:'Vegetacija – simulirani poligoni',
       listMode:'hide',
+      visible:false,
       elevationInfo:{mode:'relative-to-ground',offset:2}
     });
     scene.map.add(dotLayer);
-    reactiveUtils.when(()=>scene.view.stationary,()=>scheduleDots());
+    dotsLayer=scene.map.allLayers.find(l=>l.title===DOTS_LAYER_TITLE)||null;
+    if(dotsLayer){
+      dotsLayer.visible=false;
+      if('outFields' in dotsLayer) dotsLayer.outFields=[DOTS_ID_FIELD];
+      if('minScale' in dotsLayer && !dotsLayer.minScale) dotsLayer.minScale=DOT_MAX_SCALE;
+      scene.view.whenLayerView(dotsLayer)
+        .then(lv=>{dotsLayerView=lv;applyDotsFilter();})
+        .catch(e=>console.warn('Sloj točkica:',e));
+    } else {
+      console.warn('Sloj '+DOTS_LAYER_TITLE+' nije pronađen u web sceni.');
+    }
+    setDotsVisible();
 
     scene.addEventListener('arcgisViewImmediateClick',async event=>{
       const seq=++clickSeq;
@@ -690,7 +691,7 @@ return '09';`;
         const q=cityLayer.createQuery();
         q.objectIds=[Number(id)];
         q.where='1=1';
-        q.outFields=[objectIdField,'code_2021','KLASA_HRV','MEAN_2021','UHI_2021',VEG_FIELD];
+        q.outFields=[objectIdField,'code_2021','KLASA_HRV','MEAN_2021','UHI_2021',VEG_FIELD,DOTS_ID_FIELD];
         q.returnGeometry=true;
         q.outSpatialReference=scene.spatialReference;
         const response=await cityLayer.queryFeatures(q);
@@ -699,7 +700,7 @@ return '09';`;
         if(!f?.geometry)throw new Error('Geometrija odabranog poligona nije dostupna.');
         const code=classCode(f.attributes.code_2021);
         const lst=num(f.attributes.MEAN_2021),uhi=num(f.attributes.UHI_2021);
-        const row={id,code,lst,uhi,veg:vegValue(f.attributes[VEG_FIELD]),geometry:f.geometry,graphic:null,
+        const row={id,code,lst,uhi,veg:vegValue(f.attributes[VEG_FIELD]),pid:num(f.attributes[DOTS_ID_FIELD]),geometry:f.geometry,graphic:null,
           originalName:String(f.attributes.KLASA_HRV||''),
           canSimulate:validClass(code)&&Number.isFinite(lst)&&Number.isFinite(uhi)};
         records.set(id,row);setSelected(id);
